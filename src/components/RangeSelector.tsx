@@ -20,7 +20,7 @@ export function RangeSelector({ total, rangeStart, onChange, shuffled }: Props) 
   for (let s = 0; s < total; s += RANGE_SIZE) starts.push(s);
 
   const chipClass = (selected: boolean) =>
-    `px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
+    `inline-flex items-center min-h-9 sm:min-h-0 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
       selected
         ? "bg-indigo-100 text-indigo-700 ring-2 ring-offset-1 ring-current"
         : "bg-gray-100 text-gray-500 hover:bg-gray-200"

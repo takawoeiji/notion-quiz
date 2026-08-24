@@ -13,7 +13,14 @@ export async function POST(req: NextRequest) {
       understanding as Understanding,
       reviewCount ?? 0
     );
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({
+      ok: true,
+      ...result,
+      // 画面側が保持している値を、Notionに実際に保存された値へ揃えるために返す
+      reviewCount: result.savedCount,
+      reviewedAt: result.savedReviewedAt,
+      nextReviewAt: result.savedNextReviewAt,
+    });
   } catch (error) {
     console.error("Notion update error:", error);
     return NextResponse.json(

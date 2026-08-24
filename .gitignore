@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# 削除待ち（Next.js 16 で middleware→proxy に移行した残骸）
+_to_delete/

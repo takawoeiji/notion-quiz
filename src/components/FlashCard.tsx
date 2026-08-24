@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { visit } from "unist-util-visit";
-import type { QuizQuestion, Understanding } from "@/types";
+import type { QuizQuestion, Understanding, UpdateResult } from "@/types";
 
 // overflow-x:auto コンテナ内では CSS word-break が効かない。
 // rehypeForceStrong で各テキスト要素に notion-wrap クラスを付与し、
@@ -138,6 +138,19 @@ const FALLBACK_UNDERSTANDING_OPTIONS = [
   "完全に理解",
 ];
 
+/**
+ * スマホ幅での表示用の短縮ラベル。
+ * 指で押せる大きさ（高さ44px）にすると正式名では3行になり、
+ * 画面を占有しすぎるため、狭い画面でだけ短く表示する。
+ * Notionへ送る値は常に正式名なので、ここは見た目だけの置き換え。
+ * 未知の選択肢が来たときは正式名をそのまま出す。
+ */
+const SHORT_UNDERSTANDING_LABELS: Record<string, string> = {
+  部分的に理解: "部分的",
+  まあまあ理解: "まあまあ",
+  完全に理解: "完全理解",
+};
+
 interface Props {
   question: QuizQuestion;
   index: number;
@@ -151,9 +164,16 @@ interface Props {
     id: string,
     understanding: Understanding,
     reviewCount: number
-  ) => Promise<{ verified: boolean; error?: string }>;
+  ) => Promise<UpdateResult>;
   understandingOptions: string[];
+  /** 理解度を記録したあと自動で次の問題へ進むか */
+  autoAdvance: boolean;
+  /** 最後の問題かどうか（自動送りの可否判定に使う） */
+  isLast: boolean;
 }
+
+/** 理解度を記録してから次の問題へ移るまでの待ち時間（記録内容を目視できる長さ） */
+const AUTO_ADVANCE_DELAY_MS = 900;
 
 export function FlashCard({
   question,
@@ -165,19 +185,42 @@ export function FlashCard({
   onPrev,
   onUpdateUnderstanding,
   understandingOptions,
+  autoAdvance,
+  isLast,
 }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [savedUnderstanding, setSavedUnderstanding] = useState<string | null>(null);
+  const [savedNextReviewAt, setSavedNextReviewAt] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [verificationFailed, setVerificationFailed] = useState(false);
   const [pageContent, setPageContent] = useState<string | null>(null);
   const [pageContentOpen, setPageContentOpen] = useState(false);
   const [pageContentLoading, setPageContentLoading] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
+
+  const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // カード切り替えやアンマウント時にタイマーを片付ける
+  useEffect(() => {
+    return () => {
+      if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    };
+  }, []);
 
   const handleReveal = () => setRevealed(true);
 
+  const cancelAutoAdvance = () => {
+    if (advanceTimer.current) {
+      clearTimeout(advanceTimer.current);
+      advanceTimer.current = null;
+    }
+    setAdvancing(false);
+  };
+
   const handleUnderstanding = async (value: Understanding) => {
+    // 記録済み・送信中の連打を無視する（二重記録の防止）
+    if (updating || savedUnderstanding) return;
     setUpdating(true);
     setUpdateError(null);
     setVerificationFailed(false);
@@ -187,8 +230,17 @@ export function FlashCard({
         setUpdateError(result.error);
       } else {
         setSavedUnderstanding(value);
+        setSavedNextReviewAt(result.nextReviewAt ?? null);
         if (!result.verified) {
           setVerificationFailed(true);
+        }
+        // 記録が確実に取れたときだけ自動で次へ進む
+        if (autoAdvance && result.verified && !isLast) {
+          setAdvancing(true);
+          advanceTimer.current = setTimeout(() => {
+            advanceTimer.current = null;
+            handleNext();
+          }, AUTO_ADVANCE_DELAY_MS);
         }
       }
     } finally {
@@ -215,23 +267,26 @@ export function FlashCard({
     }
   }, [question.id, pageContent, pageContentOpen]);
 
-  const handleNext = () => {
+  const resetCardState = () => {
     setRevealed(false);
     setSavedUnderstanding(null);
+    setSavedNextReviewAt(null);
     setUpdateError(null);
     setVerificationFailed(false);
     setPageContent(null);
     setPageContentOpen(false);
+    setAdvancing(false);
+  };
+
+  const handleNext = () => {
+    cancelAutoAdvance();
+    resetCardState();
     onNext();
   };
 
   const handlePrev = () => {
-    setRevealed(false);
-    setSavedUnderstanding(null);
-    setUpdateError(null);
-    setVerificationFailed(false);
-    setPageContent(null);
-    setPageContentOpen(false);
+    cancelAutoAdvance();
+    resetCardState();
     onPrev();
   };
 
@@ -241,6 +296,41 @@ export function FlashCard({
 
   const activeOptions =
     understandingOptions.length > 0 ? understandingOptions : FALLBACK_UNDERSTANDING_OPTIONS;
+
+  // 数字キー（1〜）で理解度を記録する。入力欄にフォーカスがあるときは無効。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      const tag = el?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || (el as HTMLElement)?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "ArrowRight") {
+        if (index < total - 1) handleNext();
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        if (index > 0) handlePrev();
+        return;
+      }
+      if (!revealed) {
+        // 未公開のときはスペース/Enterで答えを開く
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          handleReveal();
+        }
+        return;
+      }
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= activeOptions.length) {
+        e.preventDefault();
+        handleUnderstanding(activeOptions[n - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealed, activeOptions, index, total, updating, savedUnderstanding]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -358,47 +448,11 @@ export function FlashCard({
               </div>
             )}
 
-            {/* Understanding rating */}
-            <div>
-              <p className="text-xs font-semibold text-gray-400 uppercase mb-2">
-                理解度を記録{savedUnderstanding && !updateError && " ✓"}
-              </p>
-              {updateError ? (
-                <div className="text-sm text-red-600 font-medium bg-red-50 rounded-lg px-3 py-2">
-                  記録に失敗しました: {updateError}
-                </div>
-              ) : savedUnderstanding ? (
-                <div className={`text-sm font-medium ${verificationFailed ? "text-orange-600" : "text-green-600"}`}>
-                  「{savedUnderstanding}」を記録しました
-                  {verificationFailed && (
-                    <span className="ml-2 text-xs text-orange-500">
-                      ※ Notionで確認できませんでした。再度お試しください。
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {activeOptions.map((opt, i) => (
-                    <button
-                      key={opt}
-                      onClick={() => handleUnderstanding(opt)}
-                      disabled={updating}
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 ${
-                        UNDERSTANDING_BUTTON_COLORS[i % UNDERSTANDING_BUTTON_COLORS.length]
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Page body content toggle */}
+            {/* Page body content toggle — 理解度の記録より前に本文を読み切れるよう上に置く */}
             <div className="border-t border-gray-100 pt-4">
               <button
                 onClick={handleTogglePageContent}
-                className="flex items-center gap-2 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
+                className="flex items-center gap-2 min-h-11 sm:min-h-0 text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
               >
                 <span className={`transition-transform duration-200 ${pageContentOpen ? "rotate-90" : ""}`}>▶</span>
                 {pageContentOpen ? "Notionページ本文を閉じる" : "Notionページ本文を見る"}
@@ -424,6 +478,87 @@ export function FlashCard({
                 </div>
               )}
             </div>
+
+            {/* Understanding rating — 本文を読み終えてから押す */}
+            <div className="border-t border-gray-100 pt-4">
+              <p className="text-xs font-semibold text-gray-400 uppercase mb-2">
+                理解度を記録{savedUnderstanding && !updateError && " ✓"}
+              </p>
+              {updateError ? (
+                <div className="space-y-2">
+                  <div className="text-sm text-red-600 font-medium bg-red-50 rounded-lg px-3 py-2">
+                    記録に失敗しました: {updateError}
+                  </div>
+                  <button
+                    onClick={() => setUpdateError(null)}
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                  >
+                    もう一度試す
+                  </button>
+                </div>
+              ) : savedUnderstanding ? (
+                <div className="space-y-1.5">
+                  <div className={`text-sm font-medium ${verificationFailed ? "text-orange-600" : "text-green-600"}`}>
+                    「{savedUnderstanding}」を記録しました
+                    {verificationFailed && (
+                      <span className="ml-2 text-xs text-orange-500">
+                        ※ Notionで確認できませんでした。再度お試しください。
+                      </span>
+                    )}
+                  </div>
+                  {savedNextReviewAt && (
+                    <p className="text-xs text-gray-500">
+                      次回の復習日：{savedNextReviewAt}
+                    </p>
+                  )}
+                  {advancing && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-xs text-gray-400">まもなく次の問題へ…</span>
+                      <button
+                        onClick={cancelAutoAdvance}
+                        className="text-xs font-medium text-indigo-600 hover:text-indigo-800 underline"
+                      >
+                        このページに留まる
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {activeOptions.map((opt, i) => {
+                      const short = SHORT_UNDERSTANDING_LABELS[opt] ?? opt;
+                      return (
+                        <button
+                          key={opt}
+                          onClick={() => handleUnderstanding(opt)}
+                          disabled={updating}
+                          aria-label={opt}
+                          className={`inline-flex items-center justify-center min-h-11 px-4 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-wait sm:min-h-0 sm:py-1.5 sm:px-3 ${
+                            UNDERSTANDING_BUTTON_COLORS[i % UNDERSTANDING_BUTTON_COLORS.length]
+                          }`}
+                        >
+                          <span className="opacity-60 mr-1 text-xs">{i + 1}</span>
+                          {/* 狭い画面は短縮名、広い画面は正式名 */}
+                          <span className="sm:hidden">{short}</span>
+                          <span className="hidden sm:inline">{opt}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {/* キーボード操作の案内はPC幅のときだけ出す（スマホでは意味がないため） */}
+                  <p className="hidden sm:block text-xs text-gray-400 mt-2">
+                    数字キー {activeOptions.length > 1 ? `1〜${activeOptions.length}` : "1"} でも記録できます
+                    {autoAdvance && !isLast ? "。記録すると自動で次の問題へ進みます。" : "。"}
+                  </p>
+                  {autoAdvance && !isLast && (
+                    <p className="sm:hidden text-xs text-gray-400 mt-2">
+                      記録すると自動で次の問題へ進みます。
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -433,14 +568,14 @@ export function FlashCard({
         <button
           onClick={handlePrev}
           disabled={index === 0}
-          className="px-6 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="inline-flex items-center justify-center min-h-11 px-6 rounded-xl border border-gray-200 text-gray-600 font-medium hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           ← 前へ
         </button>
         <button
           onClick={handleNext}
           disabled={index === total - 1}
-          className="px-6 py-2.5 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="inline-flex items-center justify-center min-h-11 px-6 rounded-xl bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           次へ →
         </button>

@@ -82,7 +82,7 @@ export function FilterPanel({ filters, onChange, total, filtered, subjects, unde
             <button
               key={s}
               onClick={() => onChange({ ...filters, subject: s })}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
+              className={`inline-flex items-center min-h-9 sm:min-h-0 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
                 filters.subject === s
                   ? `${getSubjectColor(s, idx - 1)} ring-2 ring-offset-1 ring-current`
                   : "bg-gray-100 text-gray-500 hover:bg-gray-200"
@@ -101,7 +101,7 @@ export function FilterPanel({ filters, onChange, total, filtered, subjects, unde
             <button
               key={i}
               onClick={() => onChange({ ...filters, importance: i })}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+              className={`inline-flex items-center min-h-9 sm:min-h-0 px-3 py-1 rounded-full text-xs font-medium transition-all ${
                 filters.importance === i
                   ? i === "高"
                     ? "bg-red-500 text-white ring-2 ring-offset-1 ring-red-400"
@@ -126,7 +126,7 @@ export function FilterPanel({ filters, onChange, total, filtered, subjects, unde
             <button
               key={u}
               onClick={() => onChange({ ...filters, understanding: u })}
-              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
+              className={`inline-flex items-center min-h-9 sm:min-h-0 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${
                 filters.understanding === u
                   ? `${getUnderstandingColor(u)} ring-2 ring-offset-1 ring-current`
                   : "bg-gray-100 text-gray-500 hover:bg-gray-200"

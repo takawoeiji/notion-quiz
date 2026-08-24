@@ -41,6 +41,26 @@ function extractNumber(prop: AnyProp | undefined): number | null {
   return typeof n === "number" ? n : null;
 }
 
+function extractDate(prop: AnyProp | undefined): string | null {
+  if (!prop) return null;
+  const d = prop["date"] as { start?: string } | null | undefined;
+  return d?.start ?? null;
+}
+
+/** 統合作業で「統合済み」にマークしたページの整理ステータス値 */
+const MERGED_STATUS = "統合済み";
+
+/**
+ * 統合済みページを除外するフィルタ。
+ * 整理ステータスが未設定のページ（まだ仕分けしていないもの）も本編に含める。
+ */
+const EXCLUDE_MERGED_FILTER = {
+  or: [
+    { property: "整理ステータス", select: { does_not_equal: MERGED_STATUS } },
+    { property: "整理ステータス", select: { is_empty: true as const } },
+  ],
+};
+
 export async function fetchQuestions(): Promise<QuizQuestion[]> {
   const allResults: AnyProp[] = [];
   let cursor: string | undefined;
@@ -48,6 +68,7 @@ export async function fetchQuestions(): Promise<QuizQuestion[]> {
   do {
     const response = await notion.dataSources.query({
       data_source_id: DATA_SOURCE_ID,
+      filter: EXCLUDE_MERGED_FILTER,
       start_cursor: cursor,
       page_size: 100,
     });
@@ -74,15 +95,59 @@ export async function fetchQuestions(): Promise<QuizQuestion[]> {
         relatedLaw: extractRichText(props["関連法令条文"]),
         reviewCount: extractNumber(props["復習回数"]) ?? 0,
         page: extractNumber(props["ページ"]),
+        status: extractSelect(props["整理ステータス"]),
+        reviewedAt: extractDate(props["復習日"]),
+        nextReviewAt: extractDate(props["次回復習日"]),
       };
-    });
+    })
+    // Notion側のフィルタが効かなかった場合の保険（本編以外を確実に落とす）
+    .filter((q) => q.status !== MERGED_STATUS);
+}
+
+/**
+ * 理解度に応じた次回復習までの日数。
+ * 苦手なものほど短い間隔で戻ってくる。
+ */
+const INTERVAL_DAYS: Record<string, number> = {
+  要復習: 1,
+  要暗記: 3,
+  部分的に理解: 7,
+  まあまあ理解: 21,
+  完全に理解: 60,
+};
+
+const DEFAULT_INTERVAL_DAYS = 7;
+
+/** 復習回数を増やさない理解度（答えられなかったもの） */
+const NO_COUNT_UP = new Set(["要復習"]);
+
+/** Asia/Tokyo のカレンダー日付を YYYY-MM-DD で返す */
+function tokyoDate(offsetDays = 0): string {
+  const nowMs = Date.now() + offsetDays * 86_400_000;
+  // UTC+9 に寄せてから日付部分だけを取り出す
+  return new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
 }
 
 export async function updateUnderstanding(
   pageId: string,
   understanding: Understanding,
   currentReviewCount: number
-): Promise<{ verified: boolean; savedUnderstanding: string | null; savedCount: number | null }> {
+): Promise<{
+  verified: boolean;
+  savedUnderstanding: string | null;
+  savedCount: number | null;
+  savedReviewedAt: string | null;
+  savedNextReviewAt: string | null;
+}> {
+  // 「要復習」＝答えられなかったものは回数を増やさない。
+  // 回数だけ増えて理解が伴わない状態を防ぐため。
+  const nextCount = NO_COUNT_UP.has(understanding)
+    ? currentReviewCount
+    : currentReviewCount + 1;
+
+  const reviewedAt = tokyoDate(0);
+  const nextReviewAt = tokyoDate(INTERVAL_DAYS[understanding] ?? DEFAULT_INTERVAL_DAYS);
+
   const result = await notion.pages.update({
     page_id: pageId,
     properties: {
@@ -90,7 +155,13 @@ export async function updateUnderstanding(
         select: { name: understanding },
       },
       復習回数: {
-        number: currentReviewCount + 1,
+        number: nextCount,
+      },
+      復習日: {
+        date: { start: reviewedAt },
+      },
+      次回復習日: {
+        date: { start: nextReviewAt },
       },
     },
   });
@@ -98,9 +169,16 @@ export async function updateUnderstanding(
   const props = (result as { properties?: Record<string, AnyProp> }).properties ?? {};
   const savedUnderstanding = extractSelect(props["理解度"]);
   const savedCount = extractNumber(props["復習回数"]);
-  const verified = savedUnderstanding === understanding && savedCount === currentReviewCount + 1;
+  const savedReviewedAt = extractDate(props["復習日"]);
+  const savedNextReviewAt = extractDate(props["次回復習日"]);
 
-  return { verified, savedUnderstanding, savedCount };
+  const verified =
+    savedUnderstanding === understanding &&
+    savedCount === nextCount &&
+    savedReviewedAt === reviewedAt &&
+    savedNextReviewAt === nextReviewAt;
+
+  return { verified, savedUnderstanding, savedCount, savedReviewedAt, savedNextReviewAt };
 }
 
 function formatDatabaseId(raw: string): string {

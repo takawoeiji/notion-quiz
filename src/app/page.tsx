@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import type { QuizQuestion, Filters, Understanding, SchemaOptions } from "@/types";
+import type {
+  QuizQuestion,
+  Filters,
+  Understanding,
+  SchemaOptions,
+  SortMode,
+  UpdateResult,
+} from "@/types";
 import { FilterPanel } from "@/components/FilterPanel";
 import { FlashCard } from "@/components/FlashCard";
 import { StatsBar } from "@/components/StatsBar";
@@ -20,10 +27,15 @@ const DEFAULT_SCHEMA: SchemaOptions = {
 
 const STORAGE_KEY = "notion-quiz:progress";
 
+/** 重要度の優先順位（大きいほど先に出す） */
+const IMPORTANCE_RANK: Record<string, number> = { 高: 3, 中: 2, 低: 1 };
+
 interface SavedProgress {
   filters: Filters;
   rangeStart: number | null;
   currentIndex: number;
+  sortMode?: SortMode;
+  autoAdvance?: boolean;
 }
 
 export default function Home() {
@@ -37,6 +49,8 @@ export default function Home() {
   const [shuffleOrder, setShuffleOrder] = useState<number[]>([]);
   const [rangeStart, setRangeStart] = useState<number | null>(null);
   const [restored, setRestored] = useState(false);
+  const [sortMode, setSortMode] = useState<SortMode>("default");
+  const [autoAdvance, setAutoAdvance] = useState(true);
 
   useEffect(() => {
     Promise.all([
@@ -82,9 +96,28 @@ export default function Home() {
   }, [questions, filters]);
 
   const orderedFiltered = useMemo(() => {
-    if (!shuffle || shuffleOrder.length === 0) return filtered;
-    return shuffleOrder.map((i) => filtered[i]).filter(Boolean);
-  }, [filtered, shuffle, shuffleOrder]);
+    if (shuffle && shuffleOrder.length > 0) {
+      return shuffleOrder.map((i) => filtered[i]).filter(Boolean);
+    }
+    if (sortMode === "priority") {
+      // 重要度が高く、まだ復習していない（＝回数が少ない）ものから出す。
+      // 同条件なら次回復習日が早い順、日付未設定は先に回す。
+      return [...filtered].sort((a, b) => {
+        const impDiff =
+          (IMPORTANCE_RANK[b.importance ?? ""] ?? 0) - (IMPORTANCE_RANK[a.importance ?? ""] ?? 0);
+        if (impDiff !== 0) return impDiff;
+
+        const countDiff = a.reviewCount - b.reviewCount;
+        if (countDiff !== 0) return countDiff;
+
+        const aNext = a.nextReviewAt ?? "";
+        const bNext = b.nextReviewAt ?? "";
+        if (aNext !== bNext) return aNext.localeCompare(bNext);
+        return 0;
+      });
+    }
+    return filtered;
+  }, [filtered, shuffle, shuffleOrder, sortMode]);
 
   // 選択中の学習範囲に絞り込む（rangeStart が null なら全件）
   const ranged = useMemo(() => {
@@ -104,6 +137,10 @@ export default function Home() {
           setRangeStart(saved.rangeStart);
         }
         if (typeof saved.currentIndex === "number") setCurrentIndex(saved.currentIndex);
+        if (saved.sortMode === "default" || saved.sortMode === "priority") {
+          setSortMode(saved.sortMode);
+        }
+        if (typeof saved.autoAdvance === "boolean") setAutoAdvance(saved.autoAdvance);
       }
     } catch {
       // 保存データが壊れていても学習開始を妨げない
@@ -115,12 +152,18 @@ export default function Home() {
   useEffect(() => {
     if (!restored) return;
     try {
-      const progress: SavedProgress = { filters, rangeStart, currentIndex };
+      const progress: SavedProgress = {
+        filters,
+        rangeStart,
+        currentIndex,
+        sortMode,
+        autoAdvance,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
     } catch {
       // プライベートブラウジング等で保存できなくても続行する
     }
-  }, [restored, filters, rangeStart, currentIndex]);
+  }, [restored, filters, rangeStart, currentIndex, sortMode, autoAdvance]);
 
   // 問題数が減って範囲・位置が範囲外になった場合に補正する
   useEffect(() => {
@@ -144,6 +187,12 @@ export default function Home() {
     setCurrentIndex(0);
   }, []);
 
+  const handleSortModeChange = useCallback((mode: SortMode) => {
+    setSortMode(mode);
+    setCurrentIndex(0);
+    setRangeStart(null);
+  }, []);
+
   const handleShuffle = () => {
     const order = Array.from({ length: filtered.length }, (_, i) => i);
     for (let i = order.length - 1; i > 0; i--) {
@@ -165,7 +214,7 @@ export default function Home() {
     id: string,
     understanding: Understanding,
     reviewCount: number
-  ): Promise<{ verified: boolean; error?: string }> => {
+  ): Promise<UpdateResult> => {
     try {
       const res = await fetch("/api/update", {
         method: "POST",
@@ -176,14 +225,28 @@ export default function Home() {
       if (!res.ok || data.error) {
         return { verified: false, error: data.error ?? "更新に失敗しました" };
       }
+      // 復習回数は「要復習なら据え置き」などサーバー側で決まるため、
+      // 返ってきた実際の保存値で画面の状態を上書きする。
+      const savedCount = typeof data.reviewCount === "number" ? data.reviewCount : reviewCount;
       setQuestions((prev) =>
         prev.map((q) =>
           q.id === id
-            ? { ...q, understanding, reviewCount: reviewCount + 1 }
+            ? {
+                ...q,
+                understanding,
+                reviewCount: savedCount,
+                reviewedAt: data.reviewedAt ?? q.reviewedAt,
+                nextReviewAt: data.nextReviewAt ?? q.nextReviewAt,
+              }
             : q
         )
       );
-      return { verified: data.verified ?? true };
+      return {
+        verified: data.verified ?? true,
+        reviewCount: savedCount,
+        reviewedAt: data.reviewedAt ?? null,
+        nextReviewAt: data.nextReviewAt ?? null,
+      };
     } catch {
       return { verified: false, error: "ネットワークエラーが発生しました" };
     }
@@ -228,14 +291,16 @@ export default function Home() {
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-gray-800">社労士試験 問題集</h1>
-            <p className="text-xs text-gray-400 mt-0.5">フラッシュカード学習</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              本編のみ {questions.length} 問（統合済みは除外）
+            </p>
           </div>
           <button
             onClick={shuffle ? handleUnshuffle : handleShuffle}
-            className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+            className={`inline-flex items-center min-h-11 sm:min-h-0 px-4 py-2 rounded-xl text-sm font-medium transition-colors shrink-0 ${
               shuffle
                 ? "bg-indigo-600 text-white hover:bg-indigo-700"
                 : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
@@ -243,6 +308,46 @@ export default function Home() {
           >
             {shuffle ? "🔀 シャッフル中" : "🔀 シャッフル"}
           </button>
+        </div>
+
+        {/* Study options */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-gray-500">出題順</span>
+            <div className="flex gap-1.5">
+              {(
+                [
+                  ["default", "登録順"],
+                  ["priority", "重要度・未復習優先"],
+                ] as Array<[SortMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  onClick={() => handleSortModeChange(mode)}
+                  disabled={shuffle}
+                  className={`inline-flex items-center min-h-9 sm:min-h-0 px-2.5 py-1 rounded-full text-xs font-medium transition-all disabled:opacity-40 ${
+                    sortMode === mode && !shuffle
+                      ? "bg-indigo-100 text-indigo-700 ring-2 ring-offset-1 ring-current"
+                      : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 min-h-11 sm:min-h-0 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoAdvance}
+              onChange={(e) => setAutoAdvance(e.target.checked)}
+              className="w-5 h-5 sm:w-4 sm:h-4 accent-indigo-600"
+            />
+            <span className="text-xs font-medium text-gray-600">
+              記録したら自動で次へ進む
+            </span>
+          </label>
         </div>
 
         {/* Stats */}
@@ -283,6 +388,8 @@ export default function Home() {
             onPrev={() => setCurrentIndex((i) => Math.max(i - 1, 0))}
             onUpdateUnderstanding={handleUpdateUnderstanding}
             understandingOptions={effectiveUnderstandings}
+            autoAdvance={autoAdvance}
+            isLast={currentIndex >= ranged.length - 1}
           />
         ) : null}
       </div>
