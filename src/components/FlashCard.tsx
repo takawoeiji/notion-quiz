@@ -431,11 +431,11 @@ export function FlashCard({
             )}
 
             {/* Explanation */}
-            {question.geminiAnswer && (
+            {question.answerSummary && (
               <div>
-                <p className="text-xs font-semibold text-gray-400 uppercase mb-2">解説</p>
+                <p className="text-xs font-semibold text-gray-400 uppercase mb-2">解答要旨</p>
                 <div className="bg-gray-50 rounded-xl p-4 text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
-                  {question.geminiAnswer}
+                  {question.answerSummary}
                 </div>
               </div>
             )}

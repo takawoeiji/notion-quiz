@@ -16,7 +16,7 @@ export interface QuizQuestion {
   tags: string[];
   questionContent: string;
   answer: Answer | null;
-  geminiAnswer: string;
+  answerSummary: string;
   relatedLaw: string;
   reviewCount: number;
   page: number | null;

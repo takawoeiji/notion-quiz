@@ -91,7 +91,7 @@ export async function fetchQuestions(): Promise<QuizQuestion[]> {
         tags: extractMultiSelect(props["論点タグ"]),
         questionContent: extractRichText(props["質問内容"]),
         answer: extractSelect(props["補足・正解"]) as QuizQuestion["answer"],
-        geminiAnswer: extractRichText(props["Gemini回答"]),
+        answerSummary: extractRichText(props["解答要旨"]),
         relatedLaw: extractRichText(props["関連法令条文"]),
         reviewCount: extractNumber(props["復習回数"]) ?? 0,
         page: extractNumber(props["ページ"]),
