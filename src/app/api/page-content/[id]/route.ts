@@ -53,10 +53,13 @@ export async function GET(
     // Step 2: ** 前後の余分なスペースを正規化する。
     // HTML変換はしない — FlashCard の remarkForceStrong プラグインが
     // CommonMark flanking ルールを通過できなかった ** を直接 strong ノードに変換する。
+    // 空白は [ \t] に限る。\s だと改行も含むため、ある段落の閉じ ** と
+    // 次の段落の開き ** の間を「太字」とみなし、段落間の空行を消してしまう
+    // （例：「…（誤り）」の段落と「**例外：**…」の段落が1段落につながる）。
     markdown = markdown
-      .replace(/\*\*\s+((?:[^*\n]|\*(?!\*))+?)\s+\*\*/g, "**$1**")
-      .replace(/\*\*\s+((?:[^*\n]|\*(?!\*))+?)\*\*/g, "**$1**")
-      .replace(/\*\*((?:[^*\n]|\*(?!\*))+?)\s+\*\*/g, "**$1**");
+      .replace(/\*\*[ \t]+((?:[^*\n]|\*(?!\*))+?)[ \t]+\*\*/g, "**$1**")
+      .replace(/\*\*[ \t]+((?:[^*\n]|\*(?!\*))+?)\*\*/g, "**$1**")
+      .replace(/\*\*((?:[^*\n]|\*(?!\*))+?)[ \t]+\*\*/g, "**$1**");
 
     // Step 3: Notionのタブインデントを変換する
     // Notionは \t+[リストマーカー] でリスト項目、\t+[テキスト] で継続段落を表現する。
@@ -73,7 +76,7 @@ export async function GET(
     // テーブルはHTMLブロックとして処理されるため、セル内の ** は rehypeRaw で処理される。
     // セル内の **bold** → <strong> も行う（HTMLブロック内は remarkプラグインが届かないため）。
     const boldToStrong = (s: string) =>
-      s.replace(/\*\*\s*((?:[^*\n]|\*(?!\*))+?)\s*\*\*/g, "<strong>$1</strong>");
+      s.replace(/\*\*[ \t]*((?:[^*\n]|\*(?!\*))+?)[ \t]*\*\*/g, "<strong>$1</strong>");
 
     markdown = markdown.replace(
       /<table[^>]*header-row="true"[^>]*>([\s\S]*?)<\/table>/g,

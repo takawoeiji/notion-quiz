@@ -53,6 +53,24 @@ body {
   color: #4b5563;
 }
 
+/* Notionページ本文のコードブロック（図解・計算式）。
+   Tailwind のリセットで枠も等幅も消えるため、Notion と同じく箱で囲み、
+   改行と字下げをそのまま残す（スマホでは折り返す） */
+.notion-content pre {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.8rem;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.5rem;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.notion-content pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK JP", monospace;
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
 /* Notionページ本文の表スタイル */
 .notion-table-wrapper {
   overflow-x: auto;
