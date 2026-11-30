@@ -14,6 +14,8 @@ import { FlashCard } from "@/components/FlashCard";
 import { StatsBar } from "@/components/StatsBar";
 import { RangeSelector, RANGE_SIZE } from "@/components/RangeSelector";
 
+const DEFAULT_UNDERSTANDING_ORDER = ["要復習", "要暗記", "不安あり", "覚えた", "完全に理解"];
+
 const DEFAULT_FILTERS: Filters = {
   subject: "全て",
   importance: "全て",
@@ -81,7 +83,8 @@ export default function Home() {
 
   const effectiveUnderstandings = useMemo(() => {
     if (schema.understandings.length > 0) return schema.understandings;
-    const set = new Set<string>();
+    // スキーマが取れないときは決まった順に並べ、0件の選択肢も出す
+    const set = new Set<string>(DEFAULT_UNDERSTANDING_ORDER);
     questions.forEach((q) => { if (q.understanding) set.add(q.understanding as string); });
     return Array.from(set);
   }, [schema.understandings, questions]);

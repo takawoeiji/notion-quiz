@@ -181,15 +181,11 @@ export async function updateUnderstanding(
   return { verified, savedUnderstanding, savedCount, savedReviewedAt, savedNextReviewAt };
 }
 
-function formatDatabaseId(raw: string): string {
-  if (raw.includes("-")) return raw;
-  return raw.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-}
-
 export async function fetchSchema(): Promise<SchemaOptions> {
-  const dbId = formatDatabaseId(process.env.NOTION_DATABASE_ID ?? "");
-  const db = await notion.databases.retrieve({ database_id: dbId });
-  const props = (db as { properties?: Record<string, Record<string, unknown>> }).properties ?? {};
+  // 新しいNotion API（データソース方式）では、プロパティと選択肢の並び順は
+  // データベースではなくデータソースに付いている
+  const ds = await notion.dataSources.retrieve({ data_source_id: DATA_SOURCE_ID });
+  const props = (ds as { properties?: Record<string, Record<string, unknown>> }).properties ?? {};
 
   const getSelectOptions = (propName: string): string[] => {
     const prop = props[propName];
