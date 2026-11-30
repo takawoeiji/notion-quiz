@@ -133,8 +133,8 @@ const UNDERSTANDING_BUTTON_COLORS = [
 const FALLBACK_UNDERSTANDING_OPTIONS = [
   "要復習",
   "要暗記",
-  "部分的に理解",
-  "まあまあ理解",
+  "不安あり",
+  "覚えた",
   "完全に理解",
 ];
 
@@ -146,8 +146,6 @@ const FALLBACK_UNDERSTANDING_OPTIONS = [
  * 未知の選択肢が来たときは正式名をそのまま出す。
  */
 const SHORT_UNDERSTANDING_LABELS: Record<string, string> = {
-  部分的に理解: "部分的",
-  まあまあ理解: "まあまあ",
   完全に理解: "完全理解",
 };
 

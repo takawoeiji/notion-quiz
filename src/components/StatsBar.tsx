@@ -5,8 +5,8 @@ import type { QuizQuestion } from "@/types";
 // 理解度の表示順序（Notionで追加した値も末尾に自動追加）
 const UNDERSTANDING_PREFERRED_ORDER = [
   "完全に理解",
-  "まあまあ理解",
-  "部分的に理解",
+  "覚えた",
+  "不安あり",
   "要暗記",
   "不明点あり",
   "要復習",
@@ -14,8 +14,8 @@ const UNDERSTANDING_PREFERRED_ORDER = [
 
 const UNDERSTANDING_COLORS: Record<string, string> = {
   完全に理解: "bg-green-500",
-  まあまあ理解: "bg-blue-400",
-  部分的に理解: "bg-yellow-400",
+  覚えた: "bg-blue-400",
+  不安あり: "bg-yellow-400",
   要暗記: "bg-purple-400",
   不明点あり: "bg-orange-400",
   要復習: "bg-red-500",

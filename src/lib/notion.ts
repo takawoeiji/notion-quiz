@@ -111,8 +111,8 @@ export async function fetchQuestions(): Promise<QuizQuestion[]> {
 const INTERVAL_DAYS: Record<string, number> = {
   要復習: 1,
   要暗記: 3,
-  部分的に理解: 7,
-  まあまあ理解: 21,
+  不安あり: 7,
+  覚えた: 21,
   完全に理解: 60,
 };
 
