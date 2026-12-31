@@ -13,6 +13,8 @@ import { FilterPanel } from "@/components/FilterPanel";
 import { FlashCard } from "@/components/FlashCard";
 import { StatsBar } from "@/components/StatsBar";
 import { RangeSelector, RANGE_SIZE } from "@/components/RangeSelector";
+import { TodayReview } from "@/components/TodayReview";
+import { IMPORTANCE_RANK, dueQuestions, tokyoToday } from "@/lib/review";
 
 const DEFAULT_UNDERSTANDING_ORDER = ["要復習", "要暗記", "不安あり", "覚えた", "完全に理解"];
 
@@ -29,8 +31,7 @@ const DEFAULT_SCHEMA: SchemaOptions = {
 
 const STORAGE_KEY = "notion-quiz:progress";
 
-/** 重要度の優先順位（大きいほど先に出す） */
-const IMPORTANCE_RANK: Record<string, number> = { 高: 3, 中: 2, 低: 1 };
+type ViewMode = "today" | "all";
 
 interface SavedProgress {
   filters: Filters;
@@ -38,6 +39,7 @@ interface SavedProgress {
   currentIndex: number;
   sortMode?: SortMode;
   autoAdvance?: boolean;
+  viewMode?: ViewMode;
 }
 
 export default function Home() {
@@ -53,6 +55,7 @@ export default function Home() {
   const [restored, setRestored] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("default");
   const [autoAdvance, setAutoAdvance] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>("today");
 
   useEffect(() => {
     Promise.all([
@@ -144,6 +147,7 @@ export default function Home() {
           setSortMode(saved.sortMode);
         }
         if (typeof saved.autoAdvance === "boolean") setAutoAdvance(saved.autoAdvance);
+        if (saved.viewMode === "today" || saved.viewMode === "all") setViewMode(saved.viewMode);
       }
     } catch {
       // 保存データが壊れていても学習開始を妨げない
@@ -161,12 +165,13 @@ export default function Home() {
         currentIndex,
         sortMode,
         autoAdvance,
+        viewMode,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
     } catch {
       // プライベートブラウジング等で保存できなくても続行する
     }
-  }, [restored, filters, rangeStart, currentIndex, sortMode, autoAdvance]);
+  }, [restored, filters, rangeStart, currentIndex, sortMode, autoAdvance, viewMode]);
 
   // 問題数が減って範囲・位置が範囲外になった場合に補正する
   useEffect(() => {
@@ -301,7 +306,7 @@ export default function Home() {
               本編のみ {questions.length} 問（統合済みは除外）
             </p>
           </div>
-          <button
+          {viewMode === "all" && <button
             onClick={shuffle ? handleUnshuffle : handleShuffle}
             className={`inline-flex items-center min-h-11 sm:min-h-0 px-4 py-2 rounded-xl text-sm font-medium transition-colors shrink-0 ${
               shuffle
@@ -310,8 +315,40 @@ export default function Home() {
             }`}
           >
             {shuffle ? "🔀 シャッフル中" : "🔀 シャッフル"}
-          </button>
+          </button>}
         </div>
+
+        {/* View mode */}
+        <div className="flex gap-1 bg-gray-200 rounded-xl p-1">
+          {(
+            [
+              ["today", `今日の復習（${dueQuestions(questions, tokyoToday()).length}）`],
+              ["all", `すべての問題（${questions.length}）`],
+            ] as Array<[ViewMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              onClick={() => setViewMode(mode)}
+              aria-pressed={viewMode === mode}
+              className={`flex-1 min-h-11 rounded-lg text-sm font-medium transition-colors ${
+                viewMode === mode ? "bg-white text-indigo-700 shadow-sm" : "text-gray-600"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {viewMode === "today" ? (
+          <TodayReview
+            questions={questions}
+            onUpdateUnderstanding={handleUpdateUnderstanding}
+            understandingOptions={effectiveUnderstandings}
+            autoAdvance={autoAdvance}
+            onShowAll={() => setViewMode("all")}
+          />
+        ) : (
+          <>
 
         {/* Study options */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -395,6 +432,8 @@ export default function Home() {
             isLast={currentIndex >= ranged.length - 1}
           />
         ) : null}
+          </>
+        )}
       </div>
     </div>
   );
