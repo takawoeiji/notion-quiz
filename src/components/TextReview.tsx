@@ -155,7 +155,12 @@ export function TextReview() {
                   <p className="text-xs font-medium text-gray-500">{question.heading}</p>
                   <div className="notion-content text-gray-800 leading-relaxed">
                     {/* 1つの改行は、表の行を除いて段落の区切りとして表示する */}
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ children }) => <table className="notion-table w-full">{children}</table>,
+                      }}
+                    >
                       {question.answer.replace(/\n(?!\|)/g, "\n\n")}
                     </ReactMarkdown>
                   </div>
