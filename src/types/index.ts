@@ -50,3 +50,23 @@ export interface SchemaOptions {
   subjects: string[];
   understandings: string[];
 }
+
+/** テキスト振り返りの自己採点 */
+export type TextResult = "言えた" | "言えなかった";
+
+/** テキスト振り返りDBの1問 */
+export interface TextQuestion {
+  id: string;
+  question: string;
+  /** 答え。表はMarkdownで書かれている */
+  answer: string;
+  subject: Subject | null;
+  page: number | null;
+  /** 同じページの中での順番 */
+  order: number | null;
+  heading: string;
+  result: TextResult | null;
+  reviewCount: number;
+  /** 次に出す日（YYYY-MM-DD）。まだ解いていない問題は null */
+  nextReviewAt: string | null;
+}

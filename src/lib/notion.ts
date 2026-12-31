@@ -1,5 +1,12 @@
 import { Client } from "@notionhq/client";
-import type { QuizQuestion, Understanding, SchemaOptions } from "@/types";
+import type {
+  QuizQuestion,
+  Understanding,
+  SchemaOptions,
+  TextQuestion,
+  TextResult,
+} from "@/types";
+import { TEXT_INTERVAL_DAYS } from "@/lib/text-review";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 
@@ -197,5 +204,65 @@ export async function fetchSchema(): Promise<SchemaOptions> {
   return {
     subjects: getSelectOptions("科目"),
     understandings: getSelectOptions("理解度"),
+  };
+}
+
+// ---- テキスト振り返りDB ----
+
+const TEXT_DATA_SOURCE_ID = "4473000f-a5b1-8193-a0f9-000bff50cf5b";
+
+export async function fetchTextQuestions(): Promise<TextQuestion[]> {
+  const pages: AnyProp[] = [];
+  let cursor: string | undefined;
+  do {
+    const response = await notion.dataSources.query({
+      data_source_id: TEXT_DATA_SOURCE_ID,
+      start_cursor: cursor,
+      page_size: 100,
+    });
+    pages.push(...(response.results as AnyProp[]));
+    cursor = response.has_more ? (response.next_cursor ?? undefined) : undefined;
+  } while (cursor);
+
+  return pages
+    .filter((page) => page["object"] === "page")
+    .map((page) => {
+      const props = (page["properties"] ?? {}) as Record<string, AnyProp>;
+      return {
+        id: page["id"] as string,
+        question: extractTitle(props["問題"]),
+        answer: extractRichText(props["答え"]),
+        subject: extractSelect(props["科目"]),
+        page: extractNumber(props["ページ"]),
+        order: extractNumber(props["並び順"]),
+        heading: extractRichText(props["見出し"]),
+        result: extractSelect(props["結果"]) as TextQuestion["result"],
+        reviewCount: extractNumber(props["復習回数"]) ?? 0,
+        nextReviewAt: extractDate(props["次回復習日"]),
+      };
+    })
+    .filter((q) => q.question !== "");
+}
+
+export async function updateTextResult(
+  pageId: string,
+  result: TextResult,
+  currentReviewCount: number
+): Promise<Pick<TextQuestion, "result" | "reviewCount" | "nextReviewAt">> {
+  const page = await notion.pages.update({
+    page_id: pageId,
+    properties: {
+      結果: { select: { name: result } },
+      復習回数: { number: currentReviewCount + 1 },
+      復習日: { date: { start: tokyoDate(0) } },
+      次回復習日: { date: { start: tokyoDate(TEXT_INTERVAL_DAYS[result]) } },
+    },
+  });
+  // 画面には、Notionに実際に保存された値を返す
+  const props = (page as { properties?: Record<string, AnyProp> }).properties ?? {};
+  return {
+    result: extractSelect(props["結果"]) as TextQuestion["result"],
+    reviewCount: extractNumber(props["復習回数"]) ?? 0,
+    nextReviewAt: extractDate(props["次回復習日"]),
   };
 }

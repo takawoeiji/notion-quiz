@@ -14,6 +14,7 @@ import { FlashCard } from "@/components/FlashCard";
 import { StatsBar } from "@/components/StatsBar";
 import { RangeSelector, RANGE_SIZE } from "@/components/RangeSelector";
 import { TodayReview } from "@/components/TodayReview";
+import { TextReview } from "@/components/TextReview";
 import { IMPORTANCE_RANK, dueQuestions, tokyoToday } from "@/lib/review";
 
 const DEFAULT_UNDERSTANDING_ORDER = ["要復習", "要暗記", "不安あり", "覚えた", "完全に理解"];
@@ -31,7 +32,7 @@ const DEFAULT_SCHEMA: SchemaOptions = {
 
 const STORAGE_KEY = "notion-quiz:progress";
 
-type ViewMode = "today" | "all";
+type ViewMode = "text" | "today" | "all";
 
 interface SavedProgress {
   filters: Filters;
@@ -147,7 +148,9 @@ export default function Home() {
           setSortMode(saved.sortMode);
         }
         if (typeof saved.autoAdvance === "boolean") setAutoAdvance(saved.autoAdvance);
-        if (saved.viewMode === "today" || saved.viewMode === "all") setViewMode(saved.viewMode);
+        if (saved.viewMode && ["text", "today", "all"].includes(saved.viewMode)) {
+          setViewMode(saved.viewMode);
+        }
       }
     } catch {
       // 保存データが壊れていても学習開始を妨げない
@@ -322,8 +325,9 @@ export default function Home() {
         <div className="flex gap-1 bg-gray-200 rounded-xl p-1">
           {(
             [
+              ["text", "テキスト"],
               ["today", `今日の復習（${dueQuestions(questions, tokyoToday()).length}）`],
-              ["all", `すべての問題（${questions.length}）`],
+              ["all", `すべて（${questions.length}）`],
             ] as Array<[ViewMode, string]>
           ).map(([mode, label]) => (
             <button
@@ -339,7 +343,9 @@ export default function Home() {
           ))}
         </div>
 
-        {viewMode === "today" ? (
+        {viewMode === "text" ? (
+          <TextReview />
+        ) : viewMode === "today" ? (
           <TodayReview
             questions={questions}
             onUpdateUnderstanding={handleUpdateUnderstanding}
